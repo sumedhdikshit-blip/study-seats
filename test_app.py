@@ -109,6 +109,13 @@ class SeatTests(unittest.TestCase):
             self.assertEqual(
                 con.execute("SELECT status FROM bookings").fetchone()[0], "pending")
 
+    def test_password_reset_replaces_the_old_password(self):
+        db.set_password("owner_one", "another-test-password")
+        self.assertIsNone(db.check_owner("owner_one", PASSWORD))
+        self.assertTrue(db.check_owner("owner_one", "another-test-password"))
+        with self.assertRaises(db.BookingError):
+            db.set_password("nobody", "another-test-password")
+
     def test_signup_needs_the_code(self):
         with TestClient(web.app) as client:
             answer = client.post("/signup", data={

@@ -89,6 +89,18 @@ def add_owner(username, password):
             (username, salt, _hash(password, salt))).lastrowid
 
 
+def set_password(username, password):
+    if not 8 <= len(password) <= 128:
+        raise BookingError("Password: 8 to 128 characters.")
+    salt = secrets.token_bytes(16)
+    with write() as con:
+        changed = con.execute(
+            "UPDATE owners SET salt=?, password_hash=? WHERE username=?",
+            (salt, _hash(password, salt), username.strip().lower())).rowcount
+    if not changed:
+        raise BookingError("No owner has that username.")
+
+
 def check_owner(username, password):
     """Return the owner's id, or None if the username or password is wrong."""
     with connect() as con:
