@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>{{ room.name }}</h1>
+<p class="muted">{{ room.area }}</p>
+
+<form class="card" method="get">
+  <label for="slot">Time slot</label>
+  <select id="slot" name="slot">
+    {% for s in slots %}
+      <option value="{{ s.id }}" {% if chosen and chosen.id == s.id %}selected{% endif %}>
+        {{ s.start_time }} to {{ s.end_time }} · ₹{{ s.price }} a day
+      </option>
+    {% endfor %}
+  </select>
+  <label for="start">Start date</label>
+  <input id="start" type="date" name="start" value="{{ start }}" min="{{ today }}" required>
+  <label for="days">Number of days</label>
+  <input id="days" type="number" name="days" value="{{ days }}" min="1" max="{{ max_days }}" required>
+  <button {% if not slots %}disabled{% endif %}>Show free seats</button>
+</form>
+
+{% if chosen %}
+  {% if free %}
+    <form class="card" method="post" action="/request">
+      <p><strong>{{ free|length }} seats free.</strong> Total: ₹{{ chosen.price * days }}</p>
+      <input type="hidden" name="slot" value="{{ chosen.id }}">
+      <input type="hidden" name="start" value="{{ start }}">
+      <input type="hidden" name="days" value="{{ days }}">
+      <label for="seat">Seat number</label>
+      <select id="seat" name="seat">
+        {% for n in free %}<option>{{ n }}</option>{% endfor %}
+      </select>
+      <label for="name">Your name</label>
+      <input id="name" name="name" maxlength="60" required>
+      <label for="phone">Phone (10 digits, seen only by the owner)</label>
+      <input id="phone" name="phone" inputmode="numeric" pattern="[0-9]{10}" required>
+      <button>Request seat</button>
+    </form>
+  {% else %}
+    <p>No seats are free for that time. Try another slot or date.</p>
+  {% endif %}
+{% endif %}
+{% endblock %}

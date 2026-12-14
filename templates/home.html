@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Quiet study seats in empty spaces</h1>
+{% for s in spaces %}
+  <div class="card">
+    <h2>{{ s.name }}</h2>
+    <p class="muted">{{ s.area }} · {{ s.seats }} seats</p>
+    <a href="/space/{{ s.id }}">See free seats</a>
+  </div>
+{% else %}
+  <p>No spaces yet.</p>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% macro act(id, action, text) %}
+<form class="inline" method="post" action="/owner/booking/{{ id }}/{{ action }}"><button>{{ text }}</button></form>
+{% endmacro %}
+
+{% macro who(b) %}
+<strong>{{ b.name }}</strong> · {{ b.phone }}<br>
+{{ b.space_name }}, seat {{ b.seat }}, {{ b.start_time }} to {{ b.end_time }}<br>
+<span class="muted">{{ b.start_date }} to {{ b.end_date }} · ₹{{ b.amount }}</span><br>
+{% endmacro %}
+
+{% block body %}
+<h1>Owner page</h1>
+<form class="inline" method="post" action="/logout"><button>Log out</button></form>
+
+<h2>Waiting for you ({{ pending|length }})</h2>
+{% for b in pending %}
+  <div class="card">{{ who(b) }}{{ act(b.id, "confirm", "Confirm") }} {{ act(b.id, "cancel", "Reject") }}</div>
+{% else %}<p class="muted">No new requests.</p>{% endfor %}
+
+<h2>Ending within 7 days ({{ ending|length }})</h2>
+{% for b in ending %}
+  <div class="card">{{ who(b) }}
+    <a href="{{ links['renew', b.id] }}" target="_blank" rel="noopener">Send WhatsApp reminder</a>
+    {{ act(b.id, "renew", "Renew") }}
+  </div>
+{% else %}<p class="muted">Nothing is ending soon.</p>{% endfor %}
+
+<h2>Fees not paid ({{ unpaid|length }})</h2>
+{% for b in unpaid %}
+  <div class="card">{{ who(b) }}
+    <a href="{{ links['pay', b.id] }}" target="_blank" rel="noopener">Send WhatsApp reminder</a>
+    {{ act(b.id, "paid", "Mark paid") }}
+  </div>
+{% else %}<p class="muted">Everyone has paid.</p>{% endfor %}
+
+<h2>Confirmed bookings ({{ confirmed|length }})</h2>
+{% for b in confirmed %}
+  <div class="card">{{ who(b) }}{{ act(b.id, "cancel", "Cancel booking") }}</div>
+{% else %}<p class="muted">None yet.</p>{% endfor %}
+
+<h2>Time slots</h2>
+{% for s in slots %}
+  <div class="card">{{ s.space_name }}: {{ s.start_time }} to {{ s.end_time }}, ₹{{ s.price }} a day
+    · {{ "open" if s.active else "closed" }}
+    <form class="inline" method="post" action="/owner/slot/{{ s.id }}/toggle"><button>{{ "Close" if s.active else "Open" }}</button></form>
+  </div>
+{% endfor %}
+
+<form class="card" method="post" action="/owner/slot">
+  <h3>Add a time slot</h3>
+  <label>Space<select name="space">{% for s in spaces %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
+  <label>Starts<input type="time" name="start" required></label>
+  <label>Ends<input type="time" name="end" required></label>
+  <label>Price per day (₹)<input type="number" name="price" min="0" max="10000" required></label>
+  <button>Add slot</button>
+</form>
+
+<form class="card" method="post" action="/owner/space">
+  <h3>Add a space</h3>
+  <label>Name<input name="name" maxlength="60" required></label>
+  <label>Area<input name="area" maxlength="60" required></label>
+  <label>Number of seats<input type="number" name="seats" min="1" max="200" required></label>
+  <button>Add space</button>
+</form>
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block body %}
+<form class="card" method="post">
+  <h1>Owner login</h1>
+  {% if wrong %}<p>Wrong password.</p>{% endif %}
+  <label for="password">Password</label>
+  <input id="password" type="password" name="password" required>
+  <button>Log in</button>
+</form>
+{% endblock %}
