@@ -90,7 +90,8 @@ def space(request: Request, space_id: int, slot: int = 0,
         slots = con.execute(
             "SELECT * FROM slots WHERE space_id=? AND active=1 ORDER BY start_time",
             (space_id,)).fetchall()
-        chosen = next((s for s in slots if s["id"] == slot), None)
+        chosen = next((s for s in slots if s["id"] == slot),
+                      slots[0] if slots else None)
         free = []
         if chosen:
             first, last = db.period(start, days)

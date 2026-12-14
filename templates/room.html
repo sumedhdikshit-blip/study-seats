@@ -1,0 +1,141 @@
+{# A 3D room. Needs: total (seat count) and free (free seat numbers, or none to show all as free). #}
+{% set cols = (total ** 0.5) | round(0, 'ceil') | int %}
+{% set rows = (total / cols) | round(0, 'ceil') | int %}
+<style>
+  .stage { touch-action: none; cursor: grab; user-select: none; }
+  .stage.dragging { cursor: grabbing; }
+  .floor { transition: transform .5s cubic-bezier(.2,.8,.2,1); }
+  .stage.dragging .floor { transition: none; }
+  .desk { transition: transform .25s; animation: drop .6s backwards; }
+  .desk:not(:disabled):hover { transform: translateZ(10px); }
+  .desk[aria-pressed="true"] { animation: float 1.6s ease-in-out infinite alternate; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+  .tools button { margin: 0; min-width: 44px; background: var(--card); }
+  @keyframes drop { from { transform: translateZ(160px); } } /* no fade: opacity flattens 3D */
+  @keyframes float { from { transform: translateZ(8px); } to { transform: translateZ(22px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .floor, .desk { transition: none; }
+    .desk, .desk[aria-pressed="true"] { animation: none; }
+  }
+</style>
+<div class="stage" id="stage">
+  <div class="floor" id="floor" data-w="{{ cols * 96 + 24 }}" data-h="{{ rows * 86 + 24 }}"
+       style="width: {{ cols * 96 + 24 }}px; height: {{ rows * 86 + 24 }}px">
+    <div class="wall back"></div>
+    <div class="wall side"></div>
+    {% for n in range(1, total + 1) %}
+      <button type="button" class="desk" data-seat="{{ n }}" aria-label="Seat {{ n }}" aria-pressed="false"
+              {% if free is not none and n not in free %}disabled{% endif %}
+              style="left: {{ (n - 1) % cols * 96 + 32 }}px; top: {{ (n - 1) // cols * 86 + 34 }}px; animation-delay: {{ [n * 40, 800] | min }}ms">
+        <i class="front"></i><i class="end"></i><i class="top">{{ n }}</i>
+      </button>
+    {% endfor %}
+  </div>
+</div>
+<div class="tools">
+  <button type="button" data-view="out" aria-label="Zoom out">−</button>
+  <button type="button" data-view="in" aria-label="Zoom in">+</button>
+  <button type="button" data-view="left" aria-label="Turn left">↺</button>
+  <button type="button" data-view="right" aria-label="Turn right">↻</button>
+  <button type="button" data-view="reset">Reset view</button>
+  <span class="muted">Drag to turn and tilt. Scroll or pinch to zoom.</span>
+</div>
+<script>
+addEventListener("DOMContentLoaded", () => {
+  const stage = document.getElementById("stage");
+  const floor = document.getElementById("floor");
+  const select = document.getElementById("seat");
+  const desks = floor.querySelectorAll(".desk");
+  const start = { zoom: 1, turn: -40, tilt: 55, x: 0, y: 0 };
+  const view = { ...start };
+  const fingers = new Map();
+  let moved = 0;
+
+  const limit = (value, low, high) => Math.min(high, Math.max(low, value));
+
+  function draw() {
+    view.zoom = limit(view.zoom, 0.6, 2.5);
+    view.turn = limit(view.turn, -75, -5);   // keeps both walls at the back
+    view.tilt = limit(view.tilt, 25, 68);
+    const size = Math.hypot(+floor.dataset.w, +floor.dataset.h);
+    const scale = view.zoom * Math.min(1.5, stage.clientWidth * 0.9 / size,
+                                       stage.clientHeight / (size * 0.65));
+    floor.style.transform =
+      `translate(-50%, -50%) scale3d(${scale}, ${scale}, ${scale}) ` +
+      `rotateX(${view.tilt}deg) rotateZ(${view.turn}deg) translate3d(${view.x}px, ${view.y}px, 0)`;
+  }
+  function mark(seat) {
+    desks.forEach(d => d.setAttribute("aria-pressed", String(d.dataset.seat === seat)));
+  }
+  function flyTo(desk) {
+    view.x = floor.dataset.w / 2 - (desk.offsetLeft + desk.offsetWidth / 2);
+    view.y = floor.dataset.h / 2 - (desk.offsetTop + desk.offsetHeight / 2);
+    view.zoom = 1.8;
+    draw();
+  }
+
+  const actions = {
+    in: () => view.zoom *= 1.25,
+    out: () => view.zoom /= 1.25,
+    left: () => view.turn -= 12,
+    right: () => view.turn += 12,
+    reset: () => Object.assign(view, start),
+  };
+  document.querySelectorAll("[data-view]").forEach(button =>
+    button.addEventListener("click", () => { actions[button.dataset.view](); draw(); }));
+
+  stage.addEventListener("wheel", event => {
+    const next = limit(view.zoom * Math.exp(-event.deltaY * 0.0015), 0.6, 2.5);
+    if (next === view.zoom) return;          // at the limit, let the page scroll
+    event.preventDefault();
+    view.zoom = next;
+    draw();
+  }, { passive: false });
+
+  stage.addEventListener("pointerdown", event => {
+    if (!fingers.size) moved = 0;
+    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  });
+  stage.addEventListener("pointermove", event => {
+    const last = fingers.get(event.pointerId);
+    if (!last) return;
+    const now = { x: event.clientX, y: event.clientY };
+    moved += Math.hypot(now.x - last.x, now.y - last.y);
+    if (moved > 6) {
+      stage.classList.add("dragging");
+      stage.setPointerCapture(event.pointerId);
+      const other = [...fingers].find(([id]) => id !== event.pointerId)?.[1];
+      if (other) {                            // two fingers: pinch to zoom
+        const before = Math.hypot(last.x - other.x, last.y - other.y);
+        if (before) view.zoom *= Math.hypot(now.x - other.x, now.y - other.y) / before;
+      } else {                                // one finger or mouse: turn and tilt
+        view.turn -= (now.x - last.x) * 0.3;
+        view.tilt -= (now.y - last.y) * 0.3;
+      }
+      draw();
+    }
+    fingers.set(event.pointerId, now);
+  });
+  const release = event => {
+    fingers.delete(event.pointerId);
+    if (!fingers.size) stage.classList.remove("dragging");
+  };
+  ["pointerup", "pointercancel"].forEach(name => addEventListener(name, release));
+
+  desks.forEach(desk => desk.addEventListener("click", event => {
+    if (moved > 6 && event.detail) return;    // the end of a drag is not a click
+    if (select) select.value = desk.dataset.seat;
+    mark(desk.dataset.seat);
+    flyTo(desk);
+  }));
+  if (select) {
+    select.addEventListener("change", () => {
+      mark(select.value);
+      flyTo(floor.querySelector(`[data-seat="${select.value}"]`));
+    });
+    mark(select.value);
+  }
+  addEventListener("resize", draw);
+  draw();
+});
+</script>
