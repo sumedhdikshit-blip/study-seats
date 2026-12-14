@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block body %}
+<form class="card" method="post">
+  <h1>Create owner account</h1>
+  <label for="code">Signup code (ask the site admin)</label>
+  <input id="code" name="code" required>
+  <label for="username">Username</label>
+  <input id="username" name="username" minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+" required>
+  <label for="password">Password (8 or more characters)</label>
+  <input id="password" type="password" name="password" minlength="8" maxlength="128" required>
+  <button>Create account</button>
+</form>
+{% endblock %}

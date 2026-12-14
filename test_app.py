@@ -4,12 +4,14 @@ import tempfile
 import unittest
 from datetime import date, timedelta
 
-os.environ["OWNER_PASSWORD"] = "test-only-password"
+os.environ["SIGNUP_CODE"] = "test-only-code"
 
 from fastapi.testclient import TestClient
 
 import app as web
 import db
+
+PASSWORD = "test-only-password"
 
 
 class SeatTests(unittest.TestCase):
@@ -17,7 +19,12 @@ class SeatTests(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         os.environ["SEATS_DB"] = os.path.join(self.folder.name, "test.db")
         db.init()
-        db.seed()  # slot 1 is 09:00-13:00 at 30, slot 2 is 13:00-17:00 at 25
+        web.ATTEMPTS.clear()
+        owner = db.add_owner("owner_one", PASSWORD)
+        with db.write() as con:  # slot 1 is 09:00-13:00 at 30, slot 2 is 13:00-17:00 at 25
+            space = db.add_space(con, owner, "Sample Tuition Room", "Sample area", 6)
+            db.add_slot(con, space, "09:00", "13:00", 30)
+            db.add_slot(con, space, "13:00", "17:00", 25)
         self.today = date.today().isoformat()
 
     def tearDown(self):
@@ -73,8 +80,10 @@ class SeatTests(unittest.TestCase):
             blocked = client.post("/owner/booking/1/confirm", follow_redirects=False)
             self.assertEqual(blocked.headers["location"], "/login")
             self.assertEqual(
-                client.post("/login", data={"password": "wrong"}).status_code, 401)
-            dashboard = client.post("/login", data={"password": web.PASSWORD})
+                client.post("/login", data={"username": "owner_one",
+                                            "password": "wrong"}).status_code, 401)
+            dashboard = client.post(
+                "/login", data={"username": "owner_one", "password": PASSWORD})
             self.assertIn("&lt;b&gt;Test", dashboard.text)
             after = client.post("/owner/booking/1/confirm")
             self.assertIn("Fees not paid (1)", after.text)
@@ -82,6 +91,40 @@ class SeatTests(unittest.TestCase):
             self.assertIn("Fees not paid (0)",
                           client.post("/owner/booking/1/paid").text)
             self.assertIn("5 seats free", client.get("/space/1?slot=1&days=2").text)
+
+    def test_owner_cannot_see_or_change_another_owners_data(self):
+        booking = self.ask()
+        with TestClient(web.app) as client:
+            page = client.post("/signup", data={
+                "code": "test-only-code", "username": "owner_two",
+                "password": PASSWORD})
+            self.assertNotIn("Test Student", page.text)
+            for url in (f"/owner/booking/{booking}/confirm",
+                        f"/owner/booking/{booking}/cancel", "/owner/slot/1/toggle"):
+                self.assertEqual(client.post(url).status_code, 400, url)
+            self.assertEqual(client.post("/owner/slot", data={
+                "space": 1, "start": "18:00", "end": "19:00",
+                "price": 10}).status_code, 400)
+        with db.connect() as con:
+            self.assertEqual(
+                con.execute("SELECT status FROM bookings").fetchone()[0], "pending")
+
+    def test_signup_needs_the_code(self):
+        with TestClient(web.app) as client:
+            answer = client.post("/signup", data={
+                "code": "guess", "username": "stranger", "password": PASSWORD})
+            self.assertEqual(answer.status_code, 400)
+        self.assertIsNone(db.check_owner("stranger", PASSWORD))
+
+    def test_repeated_logins_and_requests_are_limited(self):
+        with TestClient(web.app) as client:
+            wrong = {"username": "owner_one", "password": "wrong"}
+            codes = [client.post("/login", data=wrong).status_code for _ in range(6)]
+        self.assertEqual(codes, [401] * 5 + [429])
+        for seat in (1, 2, 3):
+            self.ask(seat=seat)
+        with self.assertRaises(db.BookingError):
+            self.ask(seat=4)
 
 
 if __name__ == "__main__":

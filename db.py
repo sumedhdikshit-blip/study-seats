@@ -1,10 +1,14 @@
 """Database and booking rules. All money is in whole rupees."""
+import hashlib
 import os
+import re
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, timedelta
 
 MAX_DAYS = 90
+MAX_PENDING = 3  # unanswered requests per phone number
 
 
 class BookingError(Exception):
@@ -39,8 +43,12 @@ def write():
 def init():
     with connect() as con:
         con.executescript("""
+        CREATE TABLE IF NOT EXISTS owners(
+            id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE,
+            salt BLOB NOT NULL, password_hash BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS spaces(
-            id INTEGER PRIMARY KEY, name TEXT NOT NULL, area TEXT NOT NULL,
+            id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES owners(id),
+            name TEXT NOT NULL, area TEXT NOT NULL,
             seats INTEGER NOT NULL CHECK(seats BETWEEN 1 AND 200));
         CREATE TABLE IF NOT EXISTS slots(
             id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL REFERENCES spaces(id),
@@ -56,25 +64,72 @@ def init():
                 CHECK(status IN ('pending','confirmed','cancelled')),
             paid INTEGER NOT NULL DEFAULT 0);
         """)
+        columns = [r["name"] for r in con.execute("PRAGMA table_info(spaces)")]
+        if "owner_id" not in columns:
+            raise RuntimeError("This database is from the first version. "
+                               "Move seats.db aside and start again.")
 
 
-def seed():
-    """Sample data for a first look. Does nothing if a space already exists."""
+def _hash(password, salt):
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+def add_owner(username, password):
+    username = username.strip().lower()
+    if not re.fullmatch(r"[a-z0-9_]{3,30}", username):
+        raise BookingError("Username: 3 to 30 letters, numbers or _.")
+    if not 8 <= len(password) <= 128:
+        raise BookingError("Password: 8 to 128 characters.")
+    salt = secrets.token_bytes(16)
     with write() as con:
-        if con.execute("SELECT 1 FROM spaces").fetchone():
-            return
-        sid = add_space(con, "Sample Tuition Room", "Sample area", 6)
-        add_slot(con, sid, "09:00", "13:00", 30)
-        add_slot(con, sid, "13:00", "17:00", 25)
+        if con.execute("SELECT 1 FROM owners WHERE username=?", (username,)).fetchone():
+            raise BookingError("That username is taken.")
+        return con.execute(
+            "INSERT INTO owners(username,salt,password_hash) VALUES(?,?,?)",
+            (username, salt, _hash(password, salt))).lastrowid
 
 
-def add_space(con, name, area, seats):
+def check_owner(username, password):
+    """Return the owner's id, or None if the username or password is wrong."""
+    with connect() as con:
+        row = con.execute("SELECT * FROM owners WHERE username=?",
+                          (username.strip().lower(),)).fetchone()
+    # Hash even for an unknown username, so both cases take about as long.
+    found = _hash(password[:128], row["salt"] if row else bytes(16))
+    if row and secrets.compare_digest(found, row["password_hash"]):
+        return row["id"]
+    return None
+
+
+def require_space(con, owner_id, space_id):
+    if not con.execute("SELECT 1 FROM spaces WHERE id=? AND owner_id=?",
+                       (space_id, owner_id)).fetchone():
+        raise BookingError("That space is not yours.")
+
+
+def require_slot(con, owner_id, slot_id):
+    if not con.execute(
+            "SELECT 1 FROM slots s JOIN spaces p ON p.id=s.space_id "
+            "WHERE s.id=? AND p.owner_id=?", (slot_id, owner_id)).fetchone():
+        raise BookingError("That time slot is not yours.")
+
+
+def require_booking(con, owner_id, booking_id):
+    if not con.execute(
+            "SELECT 1 FROM bookings b JOIN slots s ON s.id=b.slot_id "
+            "JOIN spaces p ON p.id=s.space_id WHERE b.id=? AND p.owner_id=?",
+            (booking_id, owner_id)).fetchone():
+        raise BookingError("That booking is not yours.")
+
+
+def add_space(con, owner_id, name, area, seats):
     if not name.strip() or not area.strip():
         raise BookingError("Enter a name and an area.")
     if not 1 <= seats <= 200:
         raise BookingError("Seats must be from 1 to 200.")
-    return con.execute("INSERT INTO spaces(name,area,seats) VALUES(?,?,?)",
-                       (name.strip()[:60], area.strip()[:60], seats)).lastrowid
+    return con.execute(
+        "INSERT INTO spaces(owner_id,name,area,seats) VALUES(?,?,?,?)",
+        (owner_id, name.strip()[:60], area.strip()[:60], seats)).lastrowid
 
 
 def add_slot(con, space_id, start, end, price):
@@ -133,6 +188,11 @@ def request_seat(slot_id, seat, name, phone, start_date, days):
         raise BookingError("Enter a 10-digit phone number.")
     first, last = period(start_date, days)
     with write() as con:
+        waiting = con.execute(
+            "SELECT COUNT(*) FROM bookings WHERE phone=? AND status='pending' "
+            "AND end_date >= ?", (phone, date.today().isoformat())).fetchone()[0]
+        if waiting >= MAX_PENDING:
+            raise BookingError("You already have requests waiting for the owner.")
         slot = get_slot(con, slot_id)
         if not slot or not slot["active"]:
             raise BookingError("That time slot is closed.")

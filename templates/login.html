@@ -2,9 +2,12 @@
 {% block body %}
 <form class="card" method="post">
   <h1>Owner login</h1>
-  {% if wrong %}<p>Wrong password.</p>{% endif %}
+  {% if wrong %}<p>Wrong username or password.</p>{% endif %}
+  <label for="username">Username</label>
+  <input id="username" name="username" required>
   <label for="password">Password</label>
   <input id="password" type="password" name="password" required>
   <button>Log in</button>
+  <p><a href="/signup">New owner? Create an account</a></p>
 </form>
 {% endblock %}
